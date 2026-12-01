@@ -1,5 +1,6 @@
 package com.example.learn;
 
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.kafka.common.errors.SerializationException;
 import org.apache.kafka.common.serialization.Deserializer;
@@ -12,7 +13,9 @@ import java.io.IOException;
 /** JSON serializer, deserializer and Serde (both together, for Kafka Streams). Introduced in Level 5. */
 public final class Json {
 
-    static final ObjectMapper MAPPER = new ObjectMapper();
+    // Ignore fields we don't know: a producer that ADDS a field must not break older consumers.
+    static final ObjectMapper MAPPER = new ObjectMapper()
+            .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
 
     private Json() {
     }

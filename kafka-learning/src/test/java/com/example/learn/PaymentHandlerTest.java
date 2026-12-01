@@ -50,6 +50,14 @@ class PaymentHandlerTest {
     }
 
     @Test
+    void unknownExtraFieldIsIgnored() {
+        // a newer producer added "description"; this older consumer must still work
+        handler.handle(rec(0, "{\"paymentId\":\"p9\",\"fromAccount\":\"a\",\"toAccount\":\"b\",\"amountCents\":5,\"currency\":\"EUR\",\"description\":\"rent\"}"));
+        assertEquals(1, processed.size());
+        assertTrue(dlt.history().isEmpty());
+    }
+
+    @Test
     void invalidAmountGoesToDlt() {
         handler.handle(rec(1, "{\"paymentId\":\"p2\",\"fromAccount\":\"a\",\"toAccount\":\"b\",\"amountCents\":-1,\"currency\":\"EUR\"}"));
         assertEquals("invalid amount", header(dlt.history().get(0), "error"));

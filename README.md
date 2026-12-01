@@ -29,3 +29,8 @@ src/
     ├── state/            (feedbackMachine + test)
     └── index.ts
 ```
+
+## Kafka projects (Java)
+
+- [`kafka-money-transfer/`](./kafka-money-transfer): exactly-once money transfer service on Kafka, with tests.
+- [`kafka-learning/`](./kafka-learning): 12 step-by-step Kafka levels, from a first producer to Kafka Streams fraud detection.

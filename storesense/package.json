@@ -1,0 +1,28 @@
+{
+  "name": "storesense",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Retail IoT platform: device telemetry -> Kafka pipeline -> live operations dashboard (Node.js + TypeScript)",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "tsx watch src/main.ts",
+    "start": "tsx src/main.ts",
+    "start:kafka": "BUS=kafka tsx src/main.ts",
+    "kafka:up": "docker compose up -d",
+    "kafka:down": "docker compose down -v",
+    "typecheck": "tsc --noEmit",
+    "test": "node --import tsx --test test/*.test.ts"
+  },
+  "dependencies": {
+    "kafkajs": "^2.2.4",
+    "zod": "^3.25.76"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "tsx": "^4.23.15",
+    "typescript": "^5.9.3"
+  }
+}

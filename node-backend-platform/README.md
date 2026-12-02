@@ -4,6 +4,9 @@ A production-style payments backend in Node.js and TypeScript. It has five servi
 
 Everything here runs, has tests, and was measured against real Postgres 16, Redis 7 and Kafka 3.7. The learning path is in **[docs/LEARNING.md](docs/LEARNING.md)**.
 
+
+> **New to backend?** Read [docs/BACKEND-BASICS.md](../docs/BACKEND-BASICS.md) first: HTTP, status codes, SQL, transactions, concurrency, idempotency, caching and events, explained from zero.
+
 ## Architecture
 
 ```

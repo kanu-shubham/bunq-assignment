@@ -38,3 +38,7 @@ src/
 ## Node.js backend platform
 
 - [`node-backend-platform/`](./node-backend-platform): production-style payments platform in Node.js/TypeScript (5 microservices, Postgres, Redis, Kafka) with a basics-to-staff learning path: concurrency, latency, distributed systems, large-scale data.
+
+## Java backend platform
+
+- [`java-backend-platform/`](./java-backend-platform): the same payments platform in Java 21 + Spring Boot 3.4 (5 microservices, Postgres, Redis, Kafka, virtual threads) with a basics-to-staff learning path: concurrency, latency, distributed systems, large-scale data.

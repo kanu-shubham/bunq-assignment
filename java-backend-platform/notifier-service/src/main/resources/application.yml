@@ -1,0 +1,27 @@
+server:
+  port: ${NOTIFIER_PORT:8083}   # only for health and metrics
+  shutdown: graceful
+spring:
+  application.name: notifier
+  threads.virtual.enabled: true
+  datasource:
+    url: ${DATABASE_URL:jdbc:postgresql://localhost:5432/platform_java}?currentSchema=notifier
+    username: ${DATABASE_USER:postgres}
+    password: ${DATABASE_PASSWORD:}
+    hikari.maximum-pool-size: 6
+  flyway.schemas: notifier      # database-per-service: the notifier owns its own schema
+  kafka:
+    bootstrap-servers: ${KAFKA_BROKERS:localhost:9092}
+    consumer:
+      group-id: notifier
+      auto-offset-reset: earliest
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+    producer:                   # used only to publish to the dead-letter topic
+      acks: all
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+logging.structured.format.console: ecs
+management:
+  endpoints.web.exposure.include: health,prometheus
+  endpoint.health.probes.enabled: true

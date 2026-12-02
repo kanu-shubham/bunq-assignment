@@ -1,0 +1,23 @@
+server:
+  port: ${LEDGER_PORT:8081}
+  shutdown: graceful            # finish in-flight requests on SIGTERM
+spring:
+  application.name: ledger
+  threads.virtual.enabled: true # one cheap virtual thread per request (Java 21)
+  lifecycle.timeout-per-shutdown-phase: 10s
+  datasource:
+    url: ${DATABASE_URL:jdbc:postgresql://localhost:5432/platform_java}?currentSchema=ledger
+    username: ${DATABASE_USER:postgres}
+    password: ${DATABASE_PASSWORD:}
+    hikari:
+      maximum-pool-size: ${DB_POOL_SIZE:20}  # pool size x instances must stay below max_connections
+      connection-timeout: 2000               # fail fast when the pool is exhausted
+      connection-init-sql: SET statement_timeout = 5000   # no query may run forever
+  flyway:
+    schemas: ledger             # this service owns the ledger schema; nobody else writes to it
+logging:
+  structured.format.console: ecs  # JSON logs; the MDC requestId is included in every line
+management:
+  endpoints.web.exposure.include: health,prometheus,info
+  endpoint.health.probes.enabled: true    # /actuator/health/liveness and /readiness
+  metrics.distribution.percentiles-histogram.http.server.requests: true

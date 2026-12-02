@@ -1,0 +1,25 @@
+server:
+  port: ${RISK_PORT:8084}
+  shutdown: graceful
+spring:
+  application.name: risk
+  threads.virtual.enabled: true
+  data.redis.url: ${REDIS_URL:redis://localhost:6379}
+  kafka:
+    bootstrap-servers: ${KAFKA_BROKERS:localhost:9092}
+    consumer:
+      group-id: risk          # a different group from notifier: both get EVERY event (fan-out)
+      auto-offset-reset: earliest
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+    producer:
+      acks: all
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+risk:
+  window-seconds: ${VELOCITY_WINDOW_SEC:60}
+  max-transfers: ${VELOCITY_MAX_TRANSFERS:5}
+logging.structured.format.console: ecs
+management:
+  endpoints.web.exposure.include: health
+  endpoint.health.probes.enabled: true

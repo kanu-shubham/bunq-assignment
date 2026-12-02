@@ -1,0 +1,21 @@
+spring:
+  application.name: outbox-relay
+  main.web-application-type: none
+  datasource:
+    url: ${DATABASE_URL:jdbc:postgresql://localhost:5432/platform_java}?currentSchema=ledger
+    username: ${DATABASE_USER:postgres}
+    password: ${DATABASE_PASSWORD:}
+    hikari.maximum-pool-size: 4
+  kafka:
+    bootstrap-servers: ${KAFKA_BROKERS:localhost:9092}
+    producer:
+      acks: all                       # wait for all in-sync replicas
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      properties:
+        enable.idempotence: true      # broker drops duplicate retries
+        linger.ms: 5                  # small batching window for throughput
+relay:
+  batch-size: 200
+  poll-interval-ms: 1000
+logging.structured.format.console: ecs

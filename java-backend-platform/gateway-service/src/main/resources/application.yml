@@ -1,0 +1,24 @@
+server:
+  port: ${GATEWAY_PORT:8080}
+  shutdown: graceful
+spring:
+  application.name: gateway
+  threads.virtual.enabled: true
+  lifecycle.timeout-per-shutdown-phase: 10s
+  data.redis:
+    url: ${REDIS_URL:redis://localhost:6379}
+    timeout: 500ms            # Redis is a helper here; never wait long for it
+platform:
+  request-budget-ms: ${REQUEST_BUDGET_MS:2000}  # the gateway starts every request's clock
+gateway:
+  ledger-url: ${LEDGER_URL:http://localhost:8081}
+  ledger-timeout-ms: 800
+  rate-limit-capacity: ${RATE_LIMIT_CAPACITY:100}
+  rate-limit-refill-per-sec: ${RATE_LIMIT_REFILL_PER_SEC:50}
+  max-in-flight: ${MAX_IN_FLIGHT:1000}
+  cache-ttl-ms: 2000
+logging.structured.format.console: ecs
+management:
+  endpoints.web.exposure.include: health,prometheus
+  endpoint.health.probes.enabled: true
+  metrics.distribution.percentiles-histogram.http.server.requests: true

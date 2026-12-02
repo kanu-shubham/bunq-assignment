@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+    <parent>
+        <groupId>com.example.platform</groupId>
+        <artifactId>java-backend-platform</artifactId>
+        <version>1.0.0</version>
+    </parent>
+    <artifactId>tools</artifactId>
+    <description>Large-data jobs, concurrency and latency demos, load generator. Plain Java, no framework.</description>
+
+    <dependencies>
+        <dependency><groupId>com.example.platform</groupId><artifactId>platform-common</artifactId></dependency>
+        <dependency><groupId>org.postgresql</groupId><artifactId>postgresql</artifactId></dependency>
+    </dependencies>
+
+    <build>
+        <finalName>tools</finalName>
+        <plugins>
+            <plugin>
+                <!-- One runnable jar with dependencies: java -cp tools/target/tools.jar <MainClass> -->
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-shade-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <phase>package</phase>
+                        <goals><goal>shade</goal></goals>
+                    </execution>
+                </executions>
+            </plugin>
+        </plugins>
+    </build>
+</project>

@@ -1,75 +1,90 @@
-# StoreSense: retail IoT platform, end to end in Node.js
+# StoreSense
 
-A working version of the **Retail IoT case study**: about 100 simulated refrigeration, HVAC and energy devices across 12 stores. Their readings flow through a Kafka-style event pipeline (validate, dedupe, health alerts, predictive maintenance, remote commands) into a live operations dashboard.
+A production-style **retail IoT platform in Node.js/TypeScript**: about 100 simulated store devices (or 50,000 from the load generator) stream telemetry through **nine microservices** on **Kafka**, **Postgres** and **Debezium CDC**, into a live operations dashboard.
 
-Everything is TypeScript on Node.js. It runs with **zero infrastructure** (an in-process bus that keeps Kafka's semantics), or against **real Kafka** with one env var.
+It's built to **teach backend engineering**: concurrency, latency, distributed systems and large-scale data. It's load-tested and chaos-tested, and every claim below was measured on this code. Start with the **[learning guide](docs/README.md)**.
+
+![services](https://img.shields.io/badge/services-9-blue) ![tests](https://img.shields.io/badge/tests-47%20passing-green)
+
+## Quick start
+
+No infrastructure needed (in-memory bus and storage, same code paths):
 
 ```bash
-cd storesense
-npm install
-npm start          # http://localhost:3000
+npm install && npm start
+```
+
+Open http://localhost:3000.
+
+With real Kafka, Postgres and Debezium, each service as its own process ([details](docs/08-running-it.md)):
+
+```bash
+scripts/infra/local.sh start
 ```
 
 ```bash
-npm test           # 17 tests: normaliser, health state machine, predictor, bus semantics, gateway outbox
-npm run typecheck
+scripts/run-services.sh start
 ```
 
-Real Kafka (KRaft single broker + Kafka UI on :8080):
+Or with Docker:
 
 ```bash
-npm run kafka:up
-npm run start:kafka
+docker compose up --build
 ```
 
 ## Architecture
 
 ```
- EDGE (per store)                     DELIVERY BOUNDARY                 STREAM PROCESSING                       READ SIDE
-┌──────────────┐  outbox   ┌────────┐  ack only after   ┌──────────────┐                ┌─────────────────┐
-│ devices (sim)│──────────▶│gateway │──────────────────▶│telemetry.raw │──▶ normaliser ─┬▶│ telemetry.clean │─┬─▶ health processor ─▶ device.alerts / device.state
-└──────────────┘  (buffers │outbox  │  Kafka has it     └──────────────┘   zod, °F→°C,  │ └─────────────────┘ ├─▶ predictor ─▶ maintenance.predictions ─▶ workorders
-       ▲          when WAN └────────┘  (bridge)                            dedupe       └▶ telemetry.dlq      └─▶ read model ─▶ REST + SSE ─▶ dashboard
-       │          is down)      ▲
-       └── commands (TTL) ◀─────┴──── bridge ◀── device.commands ◀── command service ◀── POST /api/commands
-                                                 device.command.acks ──▶ command service (SET_MAX_TEMP → device.registry)
+devices ─▶ store gateway (outbox) ─▶ bridge ─▶ telemetry.raw ─▶ normaliser ─▶ telemetry.clean ─┬─▶ telemetry-store ─▶ Postgres (day partitions + rollups)
+                ▲                                                  └─▶ telemetry.dlq             ├─▶ health ─▶ alerts, device.state
+                └── device.commands ◀── outbox-relay ◀── outbox ◀── command-api ◀── gateway ◀── browser
+                                                                                                 └─▶ predictor (worker threads) ─▶ risk, work orders
+Postgres devices ──WAL──▶ Debezium ──▶ device.registry (compacted) ──▶ health, predictor, query-api ──▶ SSE dashboard
 ```
 
-| Piece | File | What it shows |
+| Service | Role | Key techniques |
 |---|---|---|
-| Bus interface | `src/bus/Bus.ts` | Services depend on a small Kafka-shaped interface, never on a client library |
-| In-memory bus | `src/bus/MemoryBus.ts` | Partitions by murmur2 key hash (same as the Java client, tested against its reference vectors), per-partition order, consumer groups, commit-after-handler, retry-not-skip, compaction view, lag |
-| Kafka bus | `src/bus/KafkaBus.ts` | kafkajs, idempotent producer, `acks=all`, topic creation with partitions/retention/compaction, lag via admin offsets |
-| Device simulator | `src/edge/devices.ts` | Thermostat model; fault modes DEGRADING / FAILED / DEAD; legacy firmware reporting °F |
-| Store gateway | `src/edge/gateway.ts` | Local outbox; deletes a row only after the uplink confirms; WAN outage leads to buffering then oldest-first drain; commands checked against expiry *at the device* |
-| MQTT→Kafka bridge | `src/edge/bridge.ts` | Forwards raw bytes untouched with device time as record timestamp; routes commands to gateways |
-| Normaliser | `src/pipeline/normaliser.ts` | zod validation as business rules, °F→°C, DLQ with reason, best-effort LRU dedupe on `eventId` |
-| Health processor | `src/pipeline/healthProcessor.ts` | Per-device state store. Breach measured in **event time** (late data still alerts correctly), offline in **wall-clock time** (a punctuator). Once-per-episode alerts with explicit resolve; startup grace against false OFFLINE storms |
-| Predictor | `src/pipeline/predictor.ts` | Rolling compressor duty cycle + temperature trend → risk; work order after N high windows, one per device (idempotent) |
-| Command service | `src/pipeline/commandService.ts` | API → `device.commands`; on APPLIED ack of `SET_MAX_TEMP`, updates `device.registry` so the health processor picks up the new threshold |
-| Read model | `src/api/readModel.ts` | CQRS read side built only from topics; store-level correlation (all devices silent → `STORE_OFFLINE`, not 8 device problems) |
-| API | `src/api/server.ts` | `node:http`, SSE stream for the dashboard, REST for detail/commands/chaos, zod-validated bodies |
-| Dashboard | `public/` | Vanilla JS, no build step: KPI tiles, store grid, alert feed, device table, device drawer with temperature chart, commands and fault injection, pipeline view (topics, rates, consumer lag, DLQ) |
+| `edge` | Simulated devices, store gateways, MQTT→Kafka bridge | Local outbox, group commit, command expiry |
+| `normaliser` | Validate, convert units, dedupe, dead-letter | Batch consume/produce, zod |
+| `health` | Breach and offline detection | Registry bootstrap, changelog restore, event time vs wall-clock |
+| `predictor` | Failure risk, work orders | Worker-thread pool with transferable buffers |
+| `telemetry-store` | Postgres sink | Idempotent `unnest` batches, exactly-once rollups, partitions |
+| `command-api` | Commands and device settings | Idempotency keys, transactional outbox, optimistic concurrency |
+| `outbox-relay` | Outbox → Kafka | `SKIP LOCKED`, `LISTEN/NOTIFY` |
+| `query-api` | Read side (CQRS) | Read model from topics, keyset pagination, rollup series, streaming CSV, cache + single-flight, SSE |
+| `gateway` | Front door | Rate limiting, load shedding, timeouts, safe retries, circuit breakers, streaming proxy |
 
-## Things to try in the dashboard
+## Measured results
 
-The demo runs at accelerated time (a reading every 2 s, a 20 s breach window, 10 s offline timeout; production values are 30 s / 10 min / 5 min, see `src/config.ts`).
+| | |
+|---|---|
+| Sustained ingest (9 processes, real Kafka) | ~4,700 readings/s, 50,000 devices |
+| End-to-end latency | p50 73 ms · p95 212 ms · p99 243 ms |
+| Exactly-once storage, 2% duplicates injected | 93,000 events → 93,000 rows |
+| `kill -9` two services mid-stream | still exactly once |
+| Postgres down 15 s under load | still exactly once; stream unaffected |
+| Batching (Postgres inserts) | 689 → 81,343 rows/s (118×) |
+| CPU work: inline vs worker threads | loop blocked 455 ms → 13 ms |
+| CDC: commit → Debezium → read model | 591 ms |
 
-1. **Wait about 60 s.** `store-007-fridge-03` has its compressor fail at 25 s. It crosses its 6 °C max, raises a **Temperature breach** after the breach window, its failure risk climbs and a **work order** opens.
-2. **Click it, then Reboot.** The command goes API → `device.commands` → bridge → gateway → device, the ack comes back APPLIED, and the temperature recovers. You then get a **Resolved** alert.
-3. **Cut WAN** on any store. Its devices go OFFLINE and the store is flagged *Store offline*, while the gateway's queue count grows. **Restore WAN**: the outbox drains, devices come back online, and the late readings slot into the chart at their original timestamps.
-4. **Cut WAN, send a Defrost with a 15 s TTL, wait 20 s, restore.** The command is acked **EXPIRED** rather than run late.
-5. **Degrade compressor** on a freezer. Watch the compressor duty cycle and risk rise well before the temperature breaches. That early warning is the point of predictive maintenance.
-6. **Send bad payload**, then look at the dead-letter queue in the Pipeline panel. The *duplicates dropped* counter shows gateway retries being removed by `eventId`.
+## Repository layout
 
-## Delivery guarantees, in one paragraph
+```
+src/
+  platform/     reusable building blocks: bus (Kafka + in-memory), http, logging, metrics, tracing context,
+                lifecycle, config, resilience (retry/timeout/breaker), concurrency (semaphore, keyed executor,
+                batcher, single-flight, worker pool), cache, rate limiter, db (pool, transactions, migrations)
+  data/         repository interfaces + in-memory and Postgres implementations
+  domain/       topics and types
+  services/     one folder per service (service.ts is the entry point)
+  runtime.ts    what each service gets; main.ts picks services via SERVICES=
+migrations/     SQL (devices + CDC publication, commands + outbox, partitioned telemetry + rollups)
+public/         dashboard (vanilla JS, no build step)
+scripts/        infra (no-Docker Kafka/Postgres/Debezium), run-services, loadgen, benchmarks, chaos
+test/           platform, data contract (memory + Postgres), services
+docs/           the learning guide
+```
 
-At-least-once end to end: the gateway outbox deletes only after the bridge confirms, and the bridge confirms only after Kafka accepted the write (idempotent producer, `acks=all`). Every consumer awaits its output before its input offset is committed. Exactly-once *effect* is finished downstream: the normaliser drops duplicate `eventId`s, device state is last-write-wins, work orders are keyed per device. The dedupe cache is best-effort (it empties on rebalance). That is acceptable for monitoring. If billing-grade dedupe were needed, it would move to a windowed state store.
+## Honest limitations
 
-## What production would change
-
-- **Edge:** real MQTT 5 (EMQX/HiveMQ) with `customHandleAcks` holding PUBACK until Kafka confirms, a SQLite outbox on the gateway, and device certificates terminating at the broker.
-- **Schemas:** Avro/Protobuf with a schema registry (`FULL_TRANSITIVE`) instead of JSON.
-- **State:** the health processor's state store would be Kafka Streams (RocksDB + changelog topic) so it survives restarts and rebalances. The predictor's features would be Flink SQL HOP windows with a Python model, as in the case study. Both keep the same topic contracts as here.
-- **Registry:** Debezium CDC from the asset database, not the simulator publishing profiles.
-- **Ops:** replication factor 3, tiered storage on `telemetry.clean`, lag-based alerting, and correlation of store-wide OFFLINE alerts into one alert via a gateway heartbeat.
+No authentication yet; health and predictor run as single instances; JSON instead of Avro/Protobuf; the Compose file wasn't run where this was built (the same topology was run with native processes). See [operations](docs/07-operations.md#known-limitations-be-upfront-about-these).

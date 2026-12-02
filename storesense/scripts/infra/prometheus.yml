@@ -1,0 +1,5 @@
+global: { scrape_interval: 5s }
+scrape_configs:
+  - job_name: storesense
+    static_configs:
+      - targets: ["gateway:3000", "query-api:3001", "command-api:3002", "edge:3003", "normaliser:3010", "health:3010", "predictor:3010", "telemetry-store:3010", "outbox-relay:3010"]

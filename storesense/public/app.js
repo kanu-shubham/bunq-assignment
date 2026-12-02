@@ -20,7 +20,7 @@ const ALERT = {
   OFFLINE: ["OFFLINE", "Offline"], BACK_ONLINE: ["OK", "Back online"],
 };
 
-const ui = { store: "", status: "", q: "", selected: null, snap: null };
+const ui = { store: "", status: "", q: "", selected: null, snap: null, range: "15m" };
 
 // ---------- theme ----------
 try { const t = localStorage.getItem("ss-theme"); if (t) document.documentElement.dataset.theme = t; } catch {}
@@ -46,7 +46,7 @@ function setConn(live) {
 
 function render() {
   const s = ui.snap;
-  $("#bus-pill").textContent = `bus: ${s.bus === "kafka" ? "Kafka" : "in-memory"}`;
+  $("#bus-pill").textContent = `${s.bus === "kafka" ? "Kafka" : "in-memory bus"} · ${s.storage === "postgres" ? "Postgres" : "in-memory store"}`;
   renderKpis(s);
   renderStores(s);
   renderAlerts(s);
@@ -145,8 +145,8 @@ $("#search").oninput = (e) => { ui.q = e.target.value; render(); };
 $("#f-store").onchange = (e) => { ui.store = e.target.value; render(); };
 $("#f-status").onchange = (e) => { ui.status = e.target.value; render(); };
 
-async function post(url, body) {
-  const r = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+async function post(url, body, headers = {}) {
+  const r = await fetch(url, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
   const data = await r.json().catch(() => ({}));
   if (!r.ok) toast(`Failed: ${typeof data.error === "string" ? data.error : "invalid request"}`);
   return { ok: r.ok, data };
@@ -178,10 +178,15 @@ $("#d-close").onclick = closeDrawer;
 
 async function loadDevice() {
   if (!ui.selected) return;
-  const r = await fetch(`/api/devices/${encodeURIComponent(ui.selected)}`);
+  const id = encodeURIComponent(ui.selected);
+  const [r, sr] = await Promise.all([fetch(`/api/devices/${id}`), fetch(`/api/devices/${id}/series?range=${ui.range}`)]);
   if (!r.ok) return;
   const d = await r.json();
+  const series = sr.ok ? await sr.json() : { resolution: "–", points: [] };
+  d.history = series.points;
   ui.detail = d;
+  $("#d-res").textContent = `· ${series.resolution === "raw" ? "raw readings" : `${series.resolution} averages from rollups`} · ${series.points.length} points`;
+  $("#d-export").href = `/api/devices/${id}/export.csv`;
   const p = d.profile, st = d.state, pr = d.prediction;
   $("#d-title").textContent = p.deviceId;
   $("#d-sub").textContent = `${p.storeId} · ${p.kind.toLowerCase()} · ${p.model} · firmware ${p.firmware}${p.firmware.startsWith("1.") ? " (reports °F)" : ""}`;
@@ -203,9 +208,17 @@ $("#drawer").addEventListener("click", async (e) => {
   const c = e.target.closest("[data-cmd]");
   if (c) {
     const body = { deviceId: ui.selected, type: c.dataset.cmd, ttlMs: Number($("#d-ttl").value) };
-    if (body.type === "SET_MAX_TEMP") body.value = Number($("#d-max").value);
-    const r = await post("/api/commands", body);
-    if (r.ok) toast(`${body.type} sent → device.commands`);
+    // One key per click. If the network drops and we retry, the server returns the same command.
+    const r = await post("/api/commands", body, { "idempotency-key": crypto.randomUUID() });
+    if (r.ok) toast(`${body.type} accepted · trace ${r.data.traceId.slice(0, 8)}… (grep the logs for it)`);
+    loadDevice();
+  }
+  const adm = e.target.closest("[data-admin]");
+  if (adm) await saveMax();
+  const rg = e.target.closest("[data-range]");
+  if (rg) {
+    ui.range = rg.dataset.range;
+    document.querySelectorAll("#d-range button").forEach((b) => b.setAttribute("aria-pressed", String(b === rg)));
     loadDevice();
   }
   const ch = e.target.closest("[data-chaos]");
@@ -214,6 +227,21 @@ $("#drawer").addEventListener("click", async (e) => {
     if (r.ok) toast({ degrade: "Compressor degrading: watch duty cycle and risk climb", fail: "Compressor failed: breach alert after the breach window", kill: "Device silent: OFFLINE after the timeout", garbage: "Next payload is corrupt: check the DLQ", heal: "Device healed" }[ch.dataset.chaos]);
   }
 });
+
+// Optimistic concurrency: read the version (ETag), send it back in If-Match.
+async function saveMax() {
+  const id = ui.selected;
+  const cur = await fetch(`/api/admin/devices/${encodeURIComponent(id)}`);
+  if (!cur.ok) return toast("Could not load device");
+  const etag = cur.headers.get("etag");
+  const r = await fetch(`/api/admin/devices/${encodeURIComponent(id)}`, {
+    method: "PATCH", headers: { "content-type": "application/json", "if-match": etag }, body: JSON.stringify({ maxTempC: Number($("#d-max").value) }),
+  });
+  if (r.status === 412) return toast("Someone else changed this device first. Reloaded; try again.");
+  if (!r.ok) return toast("Save failed");
+  toast(`Saved (version ${(await r.json()).version}). CDC will update every service in ~1 s`);
+  setTimeout(loadDevice, 1200);
+}
 
 // Single-series line chart with the max-temperature rule, crosshair and tooltip.
 function renderChart(d) {

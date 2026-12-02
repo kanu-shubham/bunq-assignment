@@ -75,7 +75,13 @@
     </div>
     <div class="drawer-body">
       <div class="d-stats" id="d-stats"></div>
-      <h3>Temperature, last few minutes</h3>
+      <div class="chart-head">
+        <h3>Temperature <span class="hint" id="d-res"></span></h3>
+        <div class="seg" role="group" aria-label="Time range" id="d-range">
+          <button data-range="15m" aria-pressed="true">15m</button><button data-range="1h">1h</button><button data-range="6h">6h</button><button data-range="24h">24h</button>
+        </div>
+        <a class="dl" id="d-export" href="#" download>Export CSV</a>
+      </div>
       <div class="chart" id="d-chart"></div>
       <div class="d-cols">
         <div>
@@ -83,10 +89,10 @@
           <div class="cmds">
             <button data-cmd="DEFROST">Defrost</button>
             <button data-cmd="REBOOT">Reboot</button>
-            <span class="inline"><input id="d-max" type="number" step="0.5" aria-label="New max °C" /><button data-cmd="SET_MAX_TEMP">Set max °C</button></span>
+            <span class="inline"><input id="d-max" type="number" step="0.5" aria-label="New max °C" /><button data-admin="max">Save max °C</button></span>
             <label class="inline">TTL <select id="d-ttl"><option value="15000">15 s</option><option value="60000" selected>60 s</option><option value="600000">10 min</option></select></label>
           </div>
-          <p class="hint">Commands expire at the device: one queued during an outage that outlives its TTL is acked EXPIRED, not run late.</p>
+          <p class="hint">Each command is sent with an Idempotency-Key, so a retried click can't run it twice. Commands expire at the device: one queued during an outage that outlives its TTL is acked EXPIRED, not run late. "Save max" edits the asset database with If-Match (optimistic concurrency); CDC carries the change to every service.</p>
           <h3>Simulate a fault</h3>
           <div class="cmds">
             <button class="warn" data-chaos="degrade">Degrade compressor</button>

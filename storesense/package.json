@@ -14,14 +14,16 @@
     "kafka:up": "docker compose up -d",
     "kafka:down": "docker compose down -v",
     "typecheck": "tsc --noEmit",
-    "test": "node --import tsx --test test/*.test.ts"
+    "test": "node --import tsx --test \"test/**/*.test.ts\""
   },
   "dependencies": {
     "kafkajs": "^2.2.4",
+    "pg": "^8.23.1",
     "zod": "^3.25.76"
   },
   "devDependencies": {
     "@types/node": "^22.20.7",
+    "@types/pg": "^8.23.1",
     "tsx": "^4.23.15",
     "typescript": "^5.9.3"
   }

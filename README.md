@@ -34,3 +34,7 @@ src/
 
 - [`kafka-money-transfer/`](./kafka-money-transfer): exactly-once money transfer service on Kafka, with tests.
 - [`kafka-learning/`](./kafka-learning): 12 step-by-step Kafka levels, from a first producer to Kafka Streams fraud detection.
+
+## Node.js backend platform
+
+- [`node-backend-platform/`](./node-backend-platform): production-style payments platform in Node.js/TypeScript (5 microservices, Postgres, Redis, Kafka) with a basics-to-staff learning path: concurrency, latency, distributed systems, large-scale data.

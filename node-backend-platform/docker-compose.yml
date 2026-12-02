@@ -1,0 +1,68 @@
+# Full stack: infrastructure + one container per service.
+#   docker compose up --build
+# Then: http://localhost:3000 (gateway). Scale stateless services, e.g.:
+#   docker compose up --scale notifier=3
+x-app: &app
+  build: .
+  restart: unless-stopped
+  environment:
+    DATABASE_URL: postgres://postgres:postgres@postgres:5432/platform
+    REDIS_URL: redis://redis:6379
+    KAFKA_BROKERS: kafka:9092
+    LEDGER_URL: http://ledger:3001
+  depends_on:
+    setup: { condition: service_completed_successfully }
+
+services:
+  postgres:
+    image: postgres:16
+    environment: { POSTGRES_PASSWORD: postgres, POSTGRES_DB: platform }
+    command: postgres -c max_connections=200
+    healthcheck: { test: ["CMD", "pg_isready", "-U", "postgres"], interval: 2s, retries: 30 }
+
+  redis:
+    image: redis:7
+    healthcheck: { test: ["CMD", "redis-cli", "ping"], interval: 2s, retries: 30 }
+
+  kafka:
+    image: apache/kafka:3.7.0
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+    healthcheck: { test: ["CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list"], interval: 5s, retries: 30 }
+
+  # Runs once: migrations + topics, then exits. Services start after it succeeds.
+  setup:
+    build: .
+    command: sh -c "node src/scripts/migrate.ts && node src/scripts/create-topics.ts"
+    environment:
+      DATABASE_URL: postgres://postgres:postgres@postgres:5432/platform
+      KAFKA_BROKERS: kafka:9092
+    depends_on:
+      postgres: { condition: service_healthy }
+      kafka: { condition: service_healthy }
+
+  ledger:
+    <<: *app
+    command: node src/services/ledger/main.ts
+  gateway:
+    <<: *app
+    command: node src/services/gateway/main.ts
+    ports: ["3000:3000"]
+  outbox-relay:
+    <<: *app
+    command: node src/services/outbox-relay/main.ts
+  notifier:
+    <<: *app
+    command: node src/services/notifier/main.ts
+  risk:
+    <<: *app
+    command: node src/services/risk/main.ts

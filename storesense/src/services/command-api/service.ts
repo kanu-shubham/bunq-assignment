@@ -9,6 +9,7 @@ import { CommandRequest, type CommandAck } from "../../domain/types.js";
 import { buildFleet } from "../edge/devices.js";
 
 const PatchDevice = z.object({ maxTempC: z.number().min(-60).max(80) });
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
  * The write side for commands and device settings. Postgres is the source of truth.
@@ -59,6 +60,8 @@ export const commandApiService: ServiceModule = {
         sendJson(res, isNew ? 202 : 200, command, isNew ? {} : { "idempotent-replayed": "true" });
       })
       .get("/api/commands/:id", async (req, res) => {
+        // Validate the id's shape first: Postgres would reject a non-UUID with an error, i.e. a 500 for a client typo.
+        if (!UUID.test(req.params.id!)) throw new HttpError(404, "not_found", "no such command");
         const c = await repos.commands.get(req.params.id!);
         if (!c) throw new HttpError(404, "not_found", "no such command");
         sendJson(res, 200, c);
@@ -71,7 +74,9 @@ export const commandApiService: ServiceModule = {
       .patch("/api/admin/devices/:id", async (req, res) => {
         const ifMatch = req.headers["if-match"];
         if (!ifMatch) throw new HttpError(428, "precondition_required", "send If-Match with the ETag you read");
-        const expected = Number(String(ifMatch).replace(/"/g, ""));
+        // ETags are quoted strings, possibly weak (W/"3"). Anything that isn't our version number is a client error.
+        const expected = Number(String(ifMatch).replace(/^W\//, "").replace(/"/g, ""));
+        if (!Number.isInteger(expected) || expected < 1) throw new HttpError(400, "bad_if_match", "If-Match must be the ETag returned by GET");
         const { maxTempC } = await req.body(PatchDevice);
         const r = await repos.devices.updateMaxTemp(req.params.id!, maxTempC, expected);
         if (!r.ok && r.reason === "not_found") throw new HttpError(404, "not_found", "no such device");
@@ -84,19 +89,25 @@ export const commandApiService: ServiceModule = {
         }
       });
 
-    // Acks from devices: advance the command's state machine. Duplicates are no-ops.
+    // Acks from devices: advance the command's state machine, then do any follow-up work.
+    //
+    // Crash window: markAcked and the device update are two separate writes. If we crash
+    // between them, Kafka redelivers the ack, markAcked returns null ("already acked"),
+    // and a naive handler would return early and lose the follow-up forever. So on a
+    // redelivery we look the command up anyway and finish whatever is still missing.
+    // Each step is idempotent, so running the handler twice is harmless.
     await bus.subscribe<CommandAck>(TOPICS.commandAcks.name, "command-acks", async m => {
       const ack = m.value;
       if (!ack) return;
-      const cmd = await repos.commands.markAcked(ack.commandId, ack.status, ack.ts);
-      if (!cmd) return;
-      log.info("command acked", { commandId: cmd.commandId, status: ack.status, type: cmd.type });
-      // SET_MAX_TEMP: the database is updated, and CDC carries the change to every service.
+      const updated = await repos.commands.markAcked(ack.commandId, ack.status, ack.ts);
+      if (updated) log.info("command acked", { commandId: updated.commandId, status: ack.status, type: updated.type });
+      const cmd = updated ?? await repos.commands.get(ack.commandId);
+      if (!cmd || cmd.status !== "APPLIED" || cmd.type !== "SET_MAX_TEMP" || cmd.value === undefined) return;
+      // SET_MAX_TEMP: update the database; CDC carries the change to every service.
       // (Writing straight to device.registry would create a second source of truth that
       // the next CDC event silently overwrites.)
-      if (ack.status === "APPLIED" && cmd.type === "SET_MAX_TEMP" && cmd.value !== undefined) {
-        await repos.devices.updateMaxTemp(cmd.deviceId, cmd.value);
-      }
+      const device = await repos.devices.get(cmd.deviceId);
+      if (device && device.maxTempC !== cmd.value) await repos.devices.updateMaxTemp(cmd.deviceId, cmd.value);
     });
 
     await rt.serveHttp("command-api", rt.cfg.COMMAND_API_PORT, router);

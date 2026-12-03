@@ -48,3 +48,21 @@ test("silent devices go OFFLINE on wall-clock time and come BACK_ONLINE", () => 
   assert.equal(h.checkSilent(9_000, () => profile).length, 0); // once
   assert.deepEqual(h.onReading(reading(9_000, -18), profile, 9_000).alerts.map(a => a.type), ["BACK_ONLINE"]);
 });
+
+test("reprocessing the same readings yields the same alert ids (downstream can dedupe)", () => {
+  const run = () => {
+    const h = new HealthLogic(cfg);
+    return [0, 1_000, 11_000].flatMap(ts => h.onReading(reading(ts, -10), profile, ts).alerts.map(a => a.alertId));
+  };
+  assert.deepEqual(run(), run());
+  assert.equal(run().length, 1);
+});
+
+test("a late reading that brings a device back online also publishes the new state", () => {
+  const h = new HealthLogic(cfg);
+  h.onReading(reading(10_000, -18), profile, 0);
+  h.checkSilent(20_000, () => profile);                      // goes OFFLINE
+  const r = h.onReading(reading(5_000, -18), profile, 21_000); // older than lastTs
+  assert.deepEqual(r.alerts.map(a => a.type), ["BACK_ONLINE"]);
+  assert.equal(r.state?.status, "OK");
+});

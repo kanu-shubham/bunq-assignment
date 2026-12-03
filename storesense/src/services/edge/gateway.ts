@@ -1,4 +1,4 @@
-import type { Command, CommandAck } from "../../domain/types.js";
+import type { AckStatus, Command, CommandAck } from "../../domain/types.js";
 import type { SimDevice } from "./devices.js";
 
 /** What the gateway needs from the MQTT->Kafka bridge. Both resolve only once Kafka has the record. */
@@ -22,6 +22,9 @@ export class StoreGateway {
   private seq = 0;
   private draining = false;
   private inbox: Array<{ cmd: Command; traceparent?: string }> = [];   // commands held by the broker's persistent session while offline
+  // Commands arrive at-least-once (the cloud's outbox relay can resend). Remember recent
+  // outcomes so a duplicate is re-acked with the original status instead of run twice.
+  private handled = new Map<string, AckStatus>();
   wanUp = true;
 
   constructor(
@@ -63,7 +66,10 @@ export class StoreGateway {
     for (const { cmd, traceparent } of this.inbox.splice(0)) {
       const device = this.devices.find(d => d.profile.deviceId === cmd.deviceId);
       // Expiry is checked at the device: a DEFROST queued during an outage must not fire hours later.
-      const status = !device ? "REJECTED" : now > cmd.expiresAt ? "EXPIRED" : device.apply(cmd) ? "APPLIED" : "REJECTED";
+      const status: AckStatus = this.handled.get(cmd.commandId)   // duplicate: same answer, no second run
+        ?? (!device ? "REJECTED" : now > cmd.expiresAt ? "EXPIRED" : device.apply(cmd) ? "APPLIED" : "REJECTED");
+      this.handled.set(cmd.commandId, status);
+      if (this.handled.size > 10_000) this.handled.delete(this.handled.keys().next().value!); // bounded memory
       // The ack carries the command's trace context back, so one trace spans the round trip.
       this.outbox.push({ seq: ++this.seq, kind: "ack", ack: { commandId: cmd.commandId, deviceId: cmd.deviceId, status, ts: now }, traceparent });
     }
@@ -75,16 +81,20 @@ export class StoreGateway {
     this.draining = true;
     try {
       while (this.wanUp && this.outbox.length > 0) {
-        const row = this.outbox[0]!;
+        // Send a chunk at once: the bridge batches them into one Kafka request. Sending
+        // one row and waiting for each ack would make a 4-hour backlog take ~10 minutes.
+        // Rows enter the bridge in order, so per-device order is preserved.
+        const chunk = this.outbox.slice(0, 500);
         try {
-          await this.send(row);
-          // Simulate a crash between "published" and "deleted from outbox": the row is sent again.
-          if (row.kind === "telemetry" && Math.random() < this.opts.duplicateRate) await this.send(row);
+          await Promise.all(chunk.map(row => this.send(row)));
+          // Simulate a crash between "published" and "deleted from outbox": some rows are sent again.
+          const dupes = chunk.filter(row => row.kind === "telemetry" && Math.random() < this.opts.duplicateRate);
+          if (dupes.length) await Promise.all(dupes.map(row => this.send(row)));
         } catch {
-          await new Promise(r => setTimeout(r, 1_000)); // keep the row, retry later
+          await new Promise(r => setTimeout(r, 1_000)); // keep the rows, retry later (some may be sent twice: fine)
           continue;
         }
-        this.outbox.shift();                           // delete only after the ack
+        this.outbox.splice(0, chunk.length);            // delete only after every row in the chunk is acked
       }
     } finally {
       this.draining = false;

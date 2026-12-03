@@ -79,8 +79,16 @@ export const queryApiService: ServiceModule = {
     // allowed to buffer unbounded data in this process (backpressure).
     const clients = new Set<ServerResponse>();
     rt.metrics.gauge("sse_clients", "Connected dashboard streams", g => g.set(clients.size));
+    // setInterval doesn't wait for an async callback. If sampling (about 20 Kafka admin calls)
+    // takes longer than a second, ticks would overlap and pile more load onto a slow Kafka,
+    // exactly during the incident you need the dashboard for. So skip a tick while one runs.
+    let sampling = false;
     const tick = setInterval(async () => {
-      try { await Promise.all([metrics.sample(), refreshEdge()]); } catch (err) { log.warn("metrics sample failed", { err }); }
+      if (!sampling) {
+        sampling = true;
+        try { await Promise.all([metrics.sample(), refreshEdge()]); } catch (err) { log.warn("metrics sample failed", { err }); }
+        finally { sampling = false; }
+      }
       if (!clients.size) return;
       const frame = `event: snapshot\ndata: ${JSON.stringify(snapshot())}\n\n`;
       for (const c of clients) {
@@ -90,7 +98,14 @@ export const queryApiService: ServiceModule = {
     }, 1_000);
     rt.lifecycle.onShutdown("sse", () => { clearInterval(tick); for (const c of clients) c.end(); });
 
-    const parseTime = (v: string | null, fallback: number) => (v ? (Number.isFinite(Number(v)) ? Number(v) : Date.parse(v)) : fallback);
+    // Accepts epoch milliseconds or an ISO date. A typo must be a 400: NaN would reach Postgres as
+    // "Invalid Date" and turn a client mistake into a 500.
+    const parseTime = (v: string | null, fallback: number) => {
+      if (!v) return fallback;
+      const t = Number.isFinite(Number(v)) ? Number(v) : Date.parse(v);
+      if (!Number.isFinite(t)) throw new HttpError(400, "bad_time", `not a timestamp: ${v.slice(0, 40)}`);
+      return t;
+    };
 
     const router = new Router()
       .get("/api/snapshot", (_req, res) => sendJson(res, 200, snapshot()))

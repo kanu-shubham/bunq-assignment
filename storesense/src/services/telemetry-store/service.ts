@@ -30,6 +30,7 @@ export const telemetryStoreService: ServiceModule = {
       try {
         const r = await repos.telemetry.maintainPartitions(rt.cfg.TELEMETRY_RETENTION_DAYS);
         if (r.created.length || r.dropped.length) log.info("partitions maintained", r);
+        if (r.failed?.length) log.error("some partitions could not be created", { failed: r.failed });
       } catch (err) { log.error("partition maintenance failed", { err }); }
     };
     await maintain(); // today's and tomorrow's partitions exist before the first insert

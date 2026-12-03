@@ -49,9 +49,11 @@ export const outboxRelayService: ServiceModule = {
         }
       }
     };
-    void loop();
+    const running = loop(); // never rejects: the loop catches its own errors
     const purge = setInterval(() => repos.outbox.purgePublished(86_400_000).catch(err => log.error("outbox purge failed", { err })), 3_600_000);
-    rt.lifecycle.onShutdown("outbox-relay", () => { stopped = true; clearInterval(purge); });
+    // Wait for the current claim/publish to finish before the DB pool and Kafka producer
+    // are closed (their hooks run after this one). Worst case: one waitForWork(1 s) tick.
+    rt.lifecycle.onShutdown("outbox-relay", async () => { stopped = true; clearInterval(purge); await running; });
     await rt.serveOps("outbox-relay");
   },
 };

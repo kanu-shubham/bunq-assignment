@@ -2,7 +2,7 @@
 
 A production-style **retail IoT platform in Node.js/TypeScript**: about 100 simulated store devices (or 50,000 from the load generator) stream telemetry through **nine microservices** on **Kafka**, **Postgres** and **Debezium CDC**, into a live operations dashboard.
 
-It's built to **teach backend engineering**: concurrency, latency, distributed systems and large-scale data. It's load-tested and chaos-tested, and every claim below was measured on this code. Start with the **[learning guide](docs/README.md)**.
+It's built to **teach backend engineering**: concurrency, latency, distributed systems and large-scale data. It's load-tested and chaos-tested, and every claim below was measured on this code. Start with the **[learning guide](docs/README.md)**, then read the code with the **[line-by-line walkthrough](docs/walkthrough/README.md)** (beginner and staff notes for every block).
 
 ![services](https://img.shields.io/badge/services-9-blue) ![tests](https://img.shields.io/badge/tests-47%20passing-green)
 

@@ -69,7 +69,7 @@ function renderKpis(s) {
     { label: "Active alerts", value: k.activeAlerts, foot: `${k.breaches} temperature breach${k.breaches === 1 ? "" : "es"}`, alert: k.activeAlerts > 0 },
     { label: "Failure risk ≥ 70%", value: k.atRisk, foot: `${k.openWorkOrders} open work order${k.openWorkOrders === 1 ? "" : "s"}` },
     { label: "Readings / s", value: k.readingsPerSec, extra: sparkline(s.throughput) },
-    { label: "Rejected to DLQ", value: k.dlq, foot: `${k.duplicatesDropped} duplicates dropped` },
+    { label: "Rejected to DLQ", value: k.dlq, foot: "bad payloads, see Pipeline below" },
     { label: "Max consumer lag", value: k.maxLag, foot: k.maxLag > 100 ? "catching up" : "keeping up" },
   ];
   $("#kpis").innerHTML = tiles.map((t) => `<div class="kpi${t.alert ? " alert" : ""}"><div class="label">${t.label}</div><div class="value">${t.value}</div>${t.extra ?? `<div class="foot">${t.foot}</div>`}</div>`).join("");
@@ -148,8 +148,16 @@ $("#f-status").onchange = (e) => { ui.status = e.target.value; render(); };
 async function post(url, body, headers = {}) {
   const r = await fetch(url, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
   const data = await r.json().catch(() => ({}));
-  if (!r.ok) toast(`Failed: ${typeof data.error === "string" ? data.error : "invalid request"}`);
+  if (!r.ok) toast(`Failed: ${apiError(data, r.status)}`);
   return { ok: r.ok, data };
+}
+// The API's error shape is { error: { code, message, details } } (src/platform/http.ts).
+// For validation errors the useful part is in details (zod issues), e.g. "Number must be less than or equal to 80".
+function apiError(data, status) {
+  const e = data?.error;
+  if (!e) return `HTTP ${status}`;
+  const issue = Array.isArray(e.details) && e.details[0]?.message;
+  return issue ? `${e.message}: ${issue}` : e.message;
 }
 let toastT;
 function toast(msg) { const t = $("#toast"); t.textContent = msg; t.classList.add("show"); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove("show"), 3000); }
@@ -238,7 +246,7 @@ async function saveMax() {
     method: "PATCH", headers: { "content-type": "application/json", "if-match": etag }, body: JSON.stringify({ maxTempC: Number($("#d-max").value) }),
   });
   if (r.status === 412) return toast("Someone else changed this device first. Reloaded; try again.");
-  if (!r.ok) return toast("Save failed");
+  if (!r.ok) return toast(`Save failed: ${apiError(await r.json().catch(() => ({})), r.status)}`);
   toast(`Saved (version ${(await r.json()).version}). CDC will update every service in ~1 s`);
   setTimeout(loadDevice, 1200);
 }

@@ -55,11 +55,17 @@ export class Router {
       if (!m) continue;
       if (r.method !== method) { methodMismatch = true; continue; }
       const params: Record<string, string> = {};
-      r.keys.forEach((k, i) => (params[k] = decodeURIComponent(m[i + 1]!)));
+      r.keys.forEach((k, i) => (params[k] = safeDecode(m[i + 1]!)));
       return { route: r, params };
     }
     return methodMismatch ? "METHOD" : null;
   }
+}
+
+/** decodeURIComponent throws on input like "%E0%A4%A"; a client mistake must be a 400, never a crash. */
+function safeDecode(s: string): string {
+  try { return decodeURIComponent(s); }
+  catch { throw new HttpError(400, "bad_path", "malformed percent-encoding in URL"); }
 }
 
 export function sendJson(res: ServerResponse, status: number, data: unknown, headers: Record<string, string> = {}) {
@@ -104,7 +110,13 @@ export function startHttpServer(o: ServerOptions): Promise<Server> {
     const path = url.pathname;
     // Continue the caller's trace, or start one at the edge.
     const ctx = childOf(parseTraceparent(raw.headers.traceparent as string | undefined));
-    runWithContext(ctx, () => void handle(raw, res, url, path));
+    // Defence in depth: whatever happens inside handle(), it must never become an
+    // unhandled rejection (which shuts the process down). One bad request = one error response.
+    runWithContext(ctx, () => handle(raw, res, url, path).catch(err => {
+      o.log.error("request handler escaped its error handling", { err, path });
+      if (!res.headersSent) sendJson(res, 500, { error: { code: "internal", message: "internal error" } });
+      else res.destroy();
+    }));
   });
 
   async function handle(raw: IncomingMessage, res: ServerResponse, url: URL, path: string) {
@@ -117,13 +129,15 @@ export function startHttpServer(o: ServerOptions): Promise<Server> {
     if (path === "/readyz") { const r = o.lifecycle.readiness(); return sendJson(res, r.ready ? 200 : 503, r); }
     if (path === "/metrics") { res.writeHead(200, { "content-type": "text/plain; version=0.0.4" }); return res.end(o.metrics.render()); }
 
-    const found = o.router.match(method, path);
-    const route = found && found !== "METHOD" ? found.route.pattern : found === "METHOD" ? "method_not_allowed" : "not_found";
-    const stop = duration.startTimer({ method, route });
+    let found: ReturnType<Router["match"]> = null;
+    let route = "bad_path";
+    const stop = duration.startTimer({ method });
     inflight.inc();
     const ac = new AbortController();
     res.on("close", () => { if (!res.writableFinished) ac.abort(new Error("client disconnected")); });
     try {
+      found = o.router.match(method, path); // inside the try: a malformed path is a 400, not a crash
+      route = found && found !== "METHOD" ? found.route.pattern : found === "METHOD" ? "method_not_allowed" : "not_found";
       if (found === null) throw new HttpError(404, "not_found", `no route for ${method} ${path}`);
       if (found === "METHOD") throw new HttpError(405, "method_not_allowed", `${method} not allowed on ${path}`);
       const req: Req = {
@@ -138,7 +152,7 @@ export function startHttpServer(o: ServerOptions): Promise<Server> {
       else { o.log.error("unhandled request error", { err, method, path }); sendJson(res, 500, { error: { code: "internal", message: "internal error" } }); }
     } finally {
       inflight.dec();
-      const secs = stop({ status: res.statusCode });
+      const secs = stop({ route, status: res.statusCode });
       if (secs > 1) o.log.warn("slow request", { method, path, status: res.statusCode, ms: Math.round(secs * 1000) });
     }
   }

@@ -67,7 +67,10 @@ export const gatewayService: ServiceModule = {
 
     async function proxy(req: Req, res: ServerResponse) {
       const streaming = req.path === "/api/stream" || req.path.endsWith(".csv");
-      const client = String(req.headers["x-forwarded-for"] ?? req.raw.socket.remoteAddress ?? "unknown").split(",")[0]!.trim();
+      // Only trust X-Forwarded-For when a known proxy (our load balancer) sets it. Otherwise any
+      // client can send a random value per request and get a fresh rate-limit bucket each time.
+      const forwarded = cfg.TRUST_PROXY ? String(req.headers["x-forwarded-for"] ?? "").split(",")[0]!.trim() : "";
+      const client = forwarded || req.raw.socket.remoteAddress || "unknown";
 
       if (req.path !== "/api/stream") {
         const rl = limiter.take(client);

@@ -118,8 +118,11 @@ export function pgTelemetryRepo(pool: Pool): TelemetryRepo {
     async maintainPartitions(retentionDays) {
       // Create tomorrow's partitions BEFORE data arrives (if rows for a day land in the
       // default partition first, creating that day's partition later fails).
-      const created: string[] = [], dropped: string[] = [];
-      for (let d = -1; d <= 2; d++) {
+      const created: string[] = [], dropped: string[] = [], failed: string[] = [];
+      // Today and the future first (they matter most), yesterday last. Each partition is
+      // independent: one failure (e.g. yesterday's rows already sit in the default
+      // partition, so Postgres refuses) must not stop today's and tomorrow's from being created.
+      for (const d of [0, 1, 2, -1]) {
         const start = dayStart(Date.now() + d * DAY);
         const name = partName(start);
         const exists = await pool.query("SELECT 1 FROM pg_class WHERE relname = $1", [name]);
@@ -128,7 +131,7 @@ export function pgTelemetryRepo(pool: Pool): TelemetryRepo {
           await pool.query(`CREATE TABLE ${name} PARTITION OF telemetry FOR VALUES FROM ('${start.toISOString()}') TO ('${new Date(start.getTime() + DAY).toISOString()}')`);
           created.push(name);
         } catch (e) {
-          if ((e as { code?: string }).code !== "42P07") throw e; // created concurrently by another instance
+          if ((e as { code?: string }).code !== "42P07") failed.push(`${name}: ${(e as Error).message}`); // 42P07 = created concurrently
         }
       }
       // Retention by DROP: instant and leaves no bloat, unlike DELETE of millions of rows.
@@ -141,7 +144,7 @@ export function pgTelemetryRepo(pool: Pool): TelemetryRepo {
         if (Date.UTC(+m[1]!, +m[2]! - 1, +m[3]!) < cutoff.getTime()) { await pool.query(`DROP TABLE ${name}`); dropped.push(name); }
       }
       await pool.query("DELETE FROM telemetry_1m WHERE bucket < $1", [new Date(Date.now() - retentionDays * 4 * DAY)]); // rollups live longer
-      return { created, dropped };
+      return { created, dropped, failed };
     },
 
     async count() {

@@ -38,6 +38,7 @@ const Env = z.object({
   RATE_LIMIT_PER_SEC: int(50),
   RATE_LIMIT_BURST: int(100),
   UPSTREAM_TIMEOUT_MS: int(3_000),
+  TRUST_PROXY: bool.default("false"),        // true only behind a load balancer that sets X-Forwarded-For
   SIMULATE_EDGE: bool.default("true"),
 });
 

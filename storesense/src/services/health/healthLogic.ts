@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import type { Alert, AlertType, CleanReading, DeviceProfile, DeviceState } from "../../domain/types.js";
 
 export interface DeviceHealth {
@@ -47,14 +46,17 @@ export class HealthLogic {
       this.store.set(r.deviceId, h);
     }
 
+    const wasOffline = h.offline;
     if (h.offline) {
       h.offline = false;
       alerts.push(alert(h, "BACK_ONLINE", r.ts, "Reporting again"));
     }
     h.lastSeenWallMs = wallNow;
 
-    // Out-of-order reading (older than what we have): keep for history, don't drive state.
-    if (r.ts < h.lastTs) return { alerts, state: null };
+    // Out-of-order reading (older than what we have): keep for history, don't drive the
+    // breach logic. But if it brought the device back online, publish that state change,
+    // or device.state would still say OFFLINE next to a BACK_ONLINE alert.
+    if (r.ts < h.lastTs) return { alerts, state: wasOffline ? toState(h, profile) : null };
 
     const max = profile?.maxTempC ?? null;
     const breach = max !== null && r.tempC !== null && r.tempC > max;
@@ -90,8 +92,13 @@ export class HealthLogic {
   }
 }
 
+/**
+ * Deterministic alert id: the same reading processed twice (Kafka redelivery after a
+ * crash) produces the SAME id, so a pager or ticketing system downstream can drop the
+ * duplicate. A random id would page the on-call engineer twice for one breach.
+ */
 function alert(h: DeviceHealth, type: AlertType, ts: number, detail: string): Alert {
-  return { alertId: randomUUID(), deviceId: h.deviceId, storeId: h.storeId, type, ts, detail };
+  return { alertId: `${h.deviceId}:${type}:${ts}`, deviceId: h.deviceId, storeId: h.storeId, type, ts, detail };
 }
 
 function toState(h: DeviceHealth, p: DeviceProfile | undefined): DeviceState {

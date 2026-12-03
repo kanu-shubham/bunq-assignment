@@ -78,7 +78,7 @@ export interface TelemetryRepo {
   storeStats(storeId: string, o: { from: number; to: number }): Promise<DeviceStats[]>;
   /** Stream rows in chunks without loading them all into memory. */
   exportRows(deviceId: string, o: { from: number; to: number; chunk: number }): AsyncIterable<Array<Point & { eventId: string }>>;
-  maintainPartitions(retentionDays: number): Promise<{ created: string[]; dropped: string[] }>;
+  maintainPartitions(retentionDays: number): Promise<{ created: string[]; dropped: string[]; failed?: string[] }>;
   count(): Promise<number>;
 }
 

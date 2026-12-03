@@ -41,3 +41,27 @@ test("commands that outlive their TTL during an outage are acked EXPIRED, not ap
   await flush();
   assert.deepEqual(acks.map(a => [a.commandId, a.status]), [["c1", "EXPIRED"], ["c2", "APPLIED"]]);
 });
+
+test("a command delivered twice (at-least-once) is applied once and re-acked with the same status", async () => {
+  const { gw, devices, acks } = setup();
+  const device = devices[0]!;
+  let applied = 0;
+  const orig = device.apply.bind(device);
+  device.apply = cmd => { applied++; return orig(cmd); };
+  const cmd = { commandId: "dup-1", deviceId: device.profile.deviceId, storeId: "store-001", type: "DEFROST" as const, ttlMs: 60_000, issuedAt: 0, expiresAt: Date.now() + 60_000 };
+  gw.receiveCommand(cmd);
+  gw.receiveCommand(cmd);
+  await flush();
+  assert.equal(applied, 1);
+  assert.deepEqual(acks.map(a => a.status), ["APPLIED", "APPLIED"]);
+});
+
+test("a large backlog drains in chunks, in order", async () => {
+  const { gw, sent } = setup();
+  gw.setWan(false);
+  for (let t = 1; t <= 300; t++) gw.tick(t);         // 300 ticks x 4 devices = 1,200 rows
+  gw.setWan(true);
+  await flush(); await flush();
+  assert.equal(sent.length, 1_200);
+  assert.ok(sent.every((s, i) => i === 0 || s.ts >= sent[i - 1]!.ts)); // oldest first
+});

@@ -57,13 +57,17 @@ test("http server: routing, validation errors, health, readiness, metrics", asyn
     assert.equal(((await bad.json()) as { error: { code: string } }).error.code, "validation_failed");
 
     assert.equal((await fetch(`${base}/boom`)).status, 409);
+    // Regression: a malformed percent-encoding used to throw outside the try and kill the process.
+    assert.equal((await fetch(`${base}/items/%E0%A4%A`)).status, 400);
+    assert.equal((await fetch(`${base}/items/ok`)).status, 200); // and the server is still alive
     assert.equal((await fetch(`${base}/nope`)).status, 404);
     assert.equal((await fetch(`${base}/items/x`, { method: "DELETE" })).status, 405);
     assert.equal((await fetch(`${base}/readyz`)).status, 503);
     ready = true;
     assert.equal((await fetch(`${base}/readyz`)).status, 200);
     const prom = await (await fetch(`${base}/metrics`)).text();
-    assert.match(prom, /http_server_request_duration_seconds_count\{method="GET",route="\/items\/:id",status="200"\} 1/);
+    assert.match(prom, /http_server_request_duration_seconds_count\{method="GET",route="\/items\/:id",status="200"\} 2/);
+    assert.match(prom, /http_server_request_duration_seconds_count\{method="GET",route="bad_path",status="400"\} 1/);
   } finally {
     server.close();
   }

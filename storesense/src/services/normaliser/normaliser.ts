@@ -64,7 +64,13 @@ export class Normaliser {
     const batchIds = new Set<string>();
     for (const m of batch) {
       const tp: Record<string, string> = m.headers.traceparent ? { traceparent: m.headers.traceparent } : {}; // keep each record's trace
-      const result = normalise(parse(m.value));
+      let result = normalise(parse(m.value));
+      // Trust boundary: the Kafka key comes from the MQTT topic, which the broker authenticated.
+      // The deviceId inside the payload is only the device's claim. If they differ, a device is
+      // speaking for another one (or is misconfigured): reject, don't believe the payload.
+      if (result.ok && m.key && result.reading.deviceId !== m.key) {
+        result = { ok: false, reason: `deviceId ${result.reading.deviceId} does not match authenticated sender ${m.key}` };
+      }
       if (!result.ok) {
         const payload = typeof m.value === "string" ? m.value : JSON.stringify(m.value);
         dlq.push({ key: m.key, value: { deviceId: m.key, reason: result.reason, payload: String(payload).slice(0, 300), ts: Date.now() }, headers: { ...tp, "dlq.reason": result.reason } });

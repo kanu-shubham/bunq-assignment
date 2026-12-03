@@ -74,3 +74,21 @@ test("health logic restores in-flight breach state from device.state", async () 
   const ok = h.onReading({ eventId: "e2", deviceId: "f1", storeId: "s1", ts: 13_000, tempC: -18, powerW: 0, compressorOn: true, doorOpen: false }, profile, 2);
   assert.deepEqual(ok.alerts.map(a => a.type), ["TEMP_RESOLVED"]);
 });
+
+test("a payload claiming another device's identity goes to the DLQ", async () => {
+  const bus = new MemoryBus();
+  await bus.start();
+  const clean: CleanReading[] = [], dlq: DlqRecord[] = [];
+  const spy = Object.create(bus) as MemoryBus;
+  spy.publish = async (topic, msgs) => {
+    for (const m of [msgs].flat()) (topic === TOPICS.telemetryClean.name ? clean : dlq).push(m.value as never);
+  };
+  const n = new Normaliser(spy, new Registry());
+  // Kafka key (from the authenticated MQTT topic) says d1; the payload claims d2.
+  await n.handleBatch([{ topic: TOPICS.telemetryRaw.name, partition: 0, offset: 0, key: "d1", timestamp: 0, headers: {},
+    value: JSON.stringify({ ...base, deviceId: "d2", tempC: 25 }) }]);
+  assert.equal(clean.length, 0);
+  assert.equal(dlq.length, 1);
+  assert.match(dlq[0]!.reason, /does not match authenticated sender/);
+  await bus.stop();
+});

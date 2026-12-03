@@ -18,6 +18,8 @@ Read in order. Each chapter builds on the one before.
 | 8 | [Running it](08-running-it.md) | Every command: zero-infra mode, real Kafka/Postgres/Debezium, Docker, tests, load and chaos |
 | 9 | [Interview guide](09-interview-guide.md) | How to present this honestly, with real stories and a question bank |
 
+**Want to read the code itself?** The [line-by-line walkthrough](walkthrough/README.md) follows one click from the browser to the database and back, with a beginner note and a staff note for every block of code.
+
 ## Measured results (this codebase, one 4-core VM)
 
 | What | Result | Chapter |
